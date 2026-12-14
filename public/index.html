@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#070a0f" />
+  <title>SHELLION · one in a shellion</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="stage-root">
+    <canvas id="trenchCanvas" class="trench-canvas"></canvas>
+    <div class="stage-vignette" aria-hidden="true"></div>
+    <div class="stage-crt" aria-hidden="true"></div>
+
+    <!-- Top Floating HUD -->
+    <header class="hud">
+      <div class="hud-pod">
+        <div class="hud-label">DEPTH</div>
+        <div class="hud-depth" id="depthReadout">0 KB</div>
+      </div>
+
+      <div class="hud-center">
+        <div class="hud-brand-row">
+          <button id="mascotBtn" class="mascot-btn" type="button" title="Poke Terminal">
+            <span id="mascotSlot" class="mascot-slot"></span>
+          </button>
+          <span class="hud-title">SHELLION</span>
+          <span class="hud-meta" id="headerMeta">DAILY</span>
+        </div>
+        <div class="hud-dots" id="historyDots"></div>
+      </div>
+
+      <div class="hud-right">
+        <div class="hud-pod right">
+          <div class="hud-label">LAST TIER</div>
+          <div class="hud-tier" id="lastTierReadout">READY</div>
+        </div>
+        <div class="hud-controls">
+          <button id="modeDailyBtn" class="mini-btn active" type="button">DAILY</button>
+          <button id="modePracticeBtn" class="mini-btn" type="button">PRACTICE</button>
+          <button id="helpBtn" class="mini-btn" type="button" title="How to Play">?</button>
+          <button id="muteBtn" class="mini-btn" type="button" title="Toggle Sound">SFX</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Floating Text Overlays (No Heavy Boxes, Trench & Terminal Remain Visible) -->
+    <main class="stage-overlay">
+      <!-- Intro View (Positioned below the hovering Terminal Shell) -->
+      <section id="viewIntro" class="float-layer intro-float">
+        <div class="kicker" id="introDayLabel">DAILY BREACH</div>
+        <h1 class="hero-title">SHELLION</h1>
+        <p class="hero-tagline">ONE IN A SHELLION</p>
+        <p class="hero-desc">
+          7 cybersecurity prompts · 25 seconds each.<br />
+          Rare answers plunge your terminal deeper down the trench.
+        </p>
+        <div class="intro-stats">
+          <span class="stat-inline">STREAK <strong id="streakVal">0</strong></span>
+          <span class="stat-sep">·</span>
+          <span class="stat-inline">BEST <strong id="bestVal">0 KB</strong></span>
+        </div>
+        <button id="startBtn" class="primary-btn big-btn" type="button">DESCEND [ENTER]</button>
+      </section>
+
+      <!-- Active Prompt (Upper-center floating text so the middle trench stays clear) -->
+      <section id="viewPrompt" class="float-layer prompt-float hidden">
+        <div class="prompt-meta">
+          <span id="roundCounter">PROMPT 1 / 7</span>
+          <span class="meta-dot">·</span>
+          <span class="domain-tag" id="roundDomain">WEB APPSEC</span>
+        </div>
+        <h2 class="prompt-text" id="promptText">Loading prompt...</h2>
+      </section>
+
+      <!-- Landed Feedback (Floating text above landed terminal) -->
+      <section id="viewLanded" class="float-layer landed-float hidden">
+        <div id="fbIcon" class="fb-icon"></div>
+        <div class="fb-tier" id="fbTier">OPERATOR · +30 KB</div>
+        <div class="fb-answer" id="fbAnswer">Matched: Kerberoasting</div>
+        <div class="fb-quip" id="fbQuip">Solid practitioner pull.</div>
+        <button id="nextBtn" class="primary-btn" type="button">NEXT [ENTER]</button>
+      </section>
+
+      <!-- Debrief View -->
+      <section id="viewDebrief" class="debrief-card hidden">
+        <div class="debrief-head">
+          <div>
+            <div class="kicker" id="debriefKicker">BREACH COMPLETE</div>
+            <h2 class="debrief-score"><span id="debriefTotal">0</span> KB <span class="muted">/ 700 KB</span></h2>
+            <p class="debrief-verdict" id="debriefVerdict">Surface. Plenty of trench left below.</p>
+          </div>
+          <div class="debrief-actions">
+            <button id="shareBtn" class="primary-btn" type="button">COPY SCORECARD</button>
+            <button id="playPracticeBtn" class="secondary-btn" type="button">PRACTICE RUN</button>
+          </div>
+        </div>
+
+        <div id="shareConfirm" class="share-confirm hidden">Copied terminal scorecard to clipboard.</div>
+        <div id="debriefList" class="debrief-list"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Centered Dock (Radar Timer + Input Bar) -->
+    <footer id="bottomDock" class="dock hidden">
+      <div class="dock-inner">
+        <div class="radar-wrap" id="radarWrap">
+          <div class="radar-scope">
+            <div class="radar-ring"></div>
+            <div class="radar-sweep"></div>
+            <div class="radar-digits" id="timerText">25</div>
+          </div>
+        </div>
+        <form id="answerForm" class="answer-form" autocomplete="off">
+          <div class="input-wrap">
+            <span class="prompt-caret">&gt;_</span>
+            <input
+              id="answerInput"
+              class="answer-input"
+              type="text"
+              placeholder="Name an answer..."
+              maxlength="100"
+              spellcheck="false"
+              autocapitalize="off"
+              autocomplete="off"
+            />
+          </div>
+          <button id="submitBtn" class="primary-btn" type="submit">DROP</button>
+        </form>
+      </div>
+    </footer>
+  </div>
+
+  <!-- How to Play Modal -->
+  <div id="helpModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="helpTitle">HOW TO PLAY SHELLION</h3>
+        <button id="closeHelpBtn" class="mini-btn" type="button">X</button>
+      </div>
+      <div class="modal-body">
+        <p>Every day gives <strong>7 cybersecurity prompts</strong> (plus 7 Practice prompts). You have <strong>25 seconds</strong> per prompt to drop one valid answer.</p>
+        <p>Your terminal plunges down the deep sea past each level line below:</p>
+        <div class="modal-tiers" id="modalTiers"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/sprites.js"></script>
+  <script src="/audio.js"></script>
+  <script src="/trench.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
