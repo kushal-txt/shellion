@@ -59,6 +59,7 @@
         <div class="hud-controls">
           <button id="modeDailyBtn" class="mini-btn active" type="button">DAILY</button>
           <button id="modePracticeBtn" class="mini-btn" type="button">PRACTICE</button>
+          <button id="ranksBtn" class="mini-btn" type="button" title="Daily Leaderboard">RANKS</button>
           <button id="helpBtn" class="mini-btn" type="button" title="How to Play">?</button>
           <button id="muteBtn" class="mini-btn" type="button" title="Toggle Sound">SFX</button>
         </div>
@@ -118,6 +119,24 @@
         </div>
 
         <div id="shareConfirm" class="share-confirm hidden">Copied terminal scorecard to clipboard.</div>
+
+        <!-- Daily Leaderboard Submission -->
+        <div id="lbSubmitBox" class="lb-submit-box hidden">
+          <form id="lbForm" class="lb-form" autocomplete="off">
+            <input
+              id="lbHandleInput"
+              class="lb-handle-input"
+              type="text"
+              placeholder="Handle (2-18 chars)..."
+              maxlength="18"
+              spellcheck="false"
+              autocapitalize="off"
+            />
+            <button id="lbSubmitBtn" class="secondary-btn lb-btn" type="submit">POST TO RANKS</button>
+          </form>
+          <div id="lbStatusMsg" class="lb-status hidden"></div>
+        </div>
+
         <div id="debriefList" class="debrief-list"></div>
       </section>
     </main>
@@ -150,6 +169,20 @@
         </form>
       </div>
     </footer>
+  </div>
+
+  <!-- Daily Leaderboard Modal -->
+  <div id="ranksModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ranksTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="ranksTitle">DAILY LEADERBOARD</h3>
+          <div class="kicker" id="ranksSubtitle">TODAY</div>
+        </div>
+        <button id="closeRanksBtn" class="mini-btn" type="button">X</button>
+      </div>
+      <div id="ranksBody" class="ranks-list"></div>
+    </div>
   </div>
 
   <!-- How to Play Modal -->

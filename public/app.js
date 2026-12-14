@@ -18,9 +18,14 @@
   const headerMeta = document.getElementById('headerMeta');
   const modeDailyBtn = document.getElementById('modeDailyBtn');
   const modePracticeBtn = document.getElementById('modePracticeBtn');
+  const ranksBtn = document.getElementById('ranksBtn');
   const helpBtn = document.getElementById('helpBtn');
   const closeHelpBtn = document.getElementById('closeHelpBtn');
   const helpModal = document.getElementById('helpModal');
+  const ranksModal = document.getElementById('ranksModal');
+  const closeRanksBtn = document.getElementById('closeRanksBtn');
+  const ranksSubtitle = document.getElementById('ranksSubtitle');
+  const ranksBody = document.getElementById('ranksBody');
   const muteBtn = document.getElementById('muteBtn');
 
   const viewIntro = document.getElementById('viewIntro');
@@ -61,6 +66,11 @@
   const shareBtn = document.getElementById('shareBtn');
   const playPracticeBtn = document.getElementById('playPracticeBtn');
   const shareConfirm = document.getElementById('shareConfirm');
+  const lbSubmitBox = document.getElementById('lbSubmitBox');
+  const lbForm = document.getElementById('lbForm');
+  const lbHandleInput = document.getElementById('lbHandleInput');
+  const lbSubmitBtn = document.getElementById('lbSubmitBtn');
+  const lbStatusMsg = document.getElementById('lbStatusMsg');
 
   const trench = new window.ShellionTrench.TrenchEngine(document.getElementById('trenchCanvas'));
 
@@ -119,6 +129,49 @@
     if (e.target === helpModal) helpModal.classList.add('hidden');
   });
 
+  async function openLeaderboard() {
+    ranksModal.classList.remove('hidden');
+    ranksBody.innerHTML = '<div class="ranks-empty">Loading today\'s leaderboard...</div>';
+    try {
+      const res = await fetch('/api/leaderboard', { cache: 'no-store' });
+      const data = await res.json();
+      ranksSubtitle.textContent = `DAILY #${data.dayNumber || 1} · ${data.date || ''}`;
+      renderRanksList(data.entries || []);
+    } catch {
+      ranksBody.innerHTML = '<div class="ranks-empty">Could not load leaderboard.</div>';
+    }
+  }
+
+  function renderRanksList(entries) {
+    if (!entries.length) {
+      ranksBody.innerHTML = '<div class="ranks-empty">No scores posted yet today. Finish the Daily Breach to claim #1!</div>';
+      return;
+    }
+    ranksBody.innerHTML = entries.map((e) => {
+      const topCls = e.rank === 1 ? 'top1' : e.rank === 2 ? 'top2' : e.rank === 3 ? 'top3' : '';
+      const tMeta = TIER_MAP[e.tier] || TIER_MAP.surface;
+      return `
+        <div class="rank-row">
+          <div class="rank-left">
+            <span class="rank-num ${topCls}">#${Number(e.rank)}</span>
+            ${window.ShellionSprites.tierSvg(e.tier, 24)}
+            <div style="min-width:0">
+              <div class="rank-handle">${escapeHtml(e.handle)}</div>
+              <div class="rank-tier ${tMeta.cls}">${escapeHtml(e.tierName)}</div>
+            </div>
+          </div>
+          <div class="rank-score">${Number(e.score)} ${UNIT}</div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  ranksBtn.addEventListener('click', openLeaderboard);
+  closeRanksBtn.addEventListener('click', () => ranksModal.classList.add('hidden'));
+  ranksModal.addEventListener('click', (e) => {
+    if (e.target === ranksModal) ranksModal.classList.add('hidden');
+  });
+
   function loadStats() {
     try {
       return JSON.parse(localStorage.getItem('shellion:stats') || '{}');
@@ -127,7 +180,7 @@
     }
   }
 
-  function saveDailyCompletion(dateStr, score, savedResults, savedDebrief) {
+  function saveDailyCompletion(dateStr, score, savedResults, savedDebrief, savedReceipts) {
     const stats = loadStats();
     const prevDate = stats.lastDailyDate;
     let streak = stats.streak || 0;
@@ -146,6 +199,7 @@
         score,
         results: savedResults,
         debrief: savedDebrief,
+        receipts: savedReceipts,
       },
     };
     localStorage.setItem('shellion:stats', JSON.stringify(nextStats));
@@ -190,6 +244,7 @@
       const stats = loadStats();
       if (stats.savedDaily && stats.savedDaily.date === puzzle.date) {
         results = stats.savedDaily.results;
+        receipts = stats.savedDaily.receipts || [];
         totalScore = stats.savedDaily.score;
         depthReadout.textContent = `${totalScore} ${UNIT}`;
         lastTierReadout.textContent = 'COMPLETE';
@@ -379,7 +434,7 @@
     }
 
     if (mode === 'daily') {
-      saveDailyCompletion(puzzle.date, totalScore, results, debrief);
+      saveDailyCompletion(puzzle.date, totalScore, results, debrief, receipts);
     }
     renderDebrief(debrief);
   }
@@ -389,6 +444,10 @@
   playPracticeBtn.addEventListener('click', () => loadMode('practice').then(startRun));
 
   document.addEventListener('keydown', (e) => {
+    if (!ranksModal.classList.contains('hidden')) {
+      if (e.key === 'Escape') ranksModal.classList.add('hidden');
+      return;
+    }
     if (!helpModal.classList.contains('hidden')) {
       if (e.key === 'Escape') helpModal.classList.add('hidden');
       return;
@@ -420,6 +479,24 @@
       'Surface. Plenty of trench left below.'
     );
     debriefVerdict.textContent = verdictText;
+
+    // Leaderboard submission bar (Daily Breach only, when verified receipts exist)
+    if (mode === 'daily' && receipts.length === 7) {
+      lbSubmitBox.classList.remove('hidden');
+      const stats = loadStats();
+      if (stats.lbSubmittedDate === puzzle.date) {
+        lbForm.classList.add('hidden');
+        lbStatusMsg.classList.remove('hidden', 'err');
+        lbStatusMsg.innerHTML = `<span>Posted as <strong>${escapeHtml(stats.lbHandle || 'player')}</strong> (Rank #${Number(stats.lbRank) || '?'})</span>`;
+      } else {
+        lbForm.classList.remove('hidden');
+        lbStatusMsg.classList.add('hidden');
+        lbHandleInput.value = stats.lbHandle || '';
+        lbSubmitBtn.disabled = false;
+      }
+    } else {
+      lbSubmitBox.classList.add('hidden');
+    }
 
     debriefList.innerHTML = '';
     results.forEach((r, idx) => {
@@ -470,6 +547,49 @@
       debriefList.appendChild(card);
     });
   }
+
+  lbForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const handle = lbHandleInput.value.trim();
+    if (!/^[A-Za-z0-9_.\-]{2,18}$/.test(handle)) {
+      lbStatusMsg.textContent = 'Handle must be 2-18 chars (letters, numbers, _, -, .).';
+      lbStatusMsg.classList.remove('hidden');
+      lbStatusMsg.classList.add('err');
+      return;
+    }
+    lbSubmitBtn.disabled = true;
+    lbStatusMsg.classList.add('hidden');
+    try {
+      const res = await fetch('/api/leaderboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle, receipts }),
+      });
+      const out = await res.json();
+      if (!res.ok) {
+        lbStatusMsg.textContent = out.error || 'Could not post score.';
+        lbStatusMsg.classList.remove('hidden');
+        lbStatusMsg.classList.add('err');
+        lbSubmitBtn.disabled = false;
+        return;
+      }
+      const stats = loadStats();
+      localStorage.setItem('shellion:stats', JSON.stringify({
+        ...stats,
+        lbHandle: handle,
+        lbSubmittedDate: puzzle.date,
+        lbRank: out.rank,
+      }));
+      lbForm.classList.add('hidden');
+      lbStatusMsg.classList.remove('hidden', 'err');
+      lbStatusMsg.innerHTML = `<span>Posted! Today's Rank: <strong>#${Number(out.rank) || '?'}</strong></span>`;
+    } catch {
+      lbStatusMsg.textContent = 'Network error posting score.';
+      lbStatusMsg.classList.remove('hidden');
+      lbStatusMsg.classList.add('err');
+      lbSubmitBtn.disabled = false;
+    }
+  });
 
   shareBtn.addEventListener('click', async () => {
     const blocks = {
