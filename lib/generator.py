@@ -41,7 +41,7 @@ _PRACTICE_DOMAINS = [
 
 
 def _gemini_model() -> str:
-    return os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    return (os.environ.get("GEMINI_MODEL") or "").strip() or "gemini-3.5-flash-lite"
 
 
 def _redact_secrets(msg: str) -> str:
