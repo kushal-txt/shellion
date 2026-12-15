@@ -19,25 +19,42 @@ from lib.fallback_bank import DAILY_FALLBACK_PROMPTS, PRACTICE_FALLBACK_PROMPTS
 VALID_TIERS = {"surface", "honeypot", "operator", "deepcut", "kernel", "shellion"}
 MAX_AI_ATTEMPTS_PER_DAY = 6
 
-_DAILY_DOMAINS = [
-    "Web AppSec (OWASP, HTTP, APIs, Browser Security)",
-    "Network & Recon (Protocols, Scanners, DNS, Packet Analysis)",
-    "Linux & Privilege Escalation (GTFOBins, Kernel, Containers, Permissions)",
-    "Windows & Active Directory (Kerberos, ADCS, Lateral Movement, Tools)",
-    "Blue Team & DFIR (SIEM, EDR, Security Headers, Log Telemetry)",
-    "Cryptography & Authentication (Ciphers, KDFs, OAuth/SAML/FIDO2)",
-    "CVEs, Malware & Reverse Engineering (Named Bugs, RE Tools, C2)",
+_TOPIC_POOL = [
+    "Cloud & IAM Misconfigurations (AWS/GCP/Azure)",
+    "Kubernetes & Container Security",
+    "Browser Security, DOM & CORS",
+    "API, GraphQL & REST Vulnerabilities",
+    "Wi-Fi, Bluetooth & RF Security",
+    "Memory Forensics & Incident Response Artifacts",
+    "Windows LOLBins & Living-off-the-Land",
+    "MITRE ATT&CK Persistence or Defense Evasion",
+    "Linux Kernel, Capabilities & File Permissions",
+    "Email Authentication & Phishing Defenses (SPF/DKIM/DMARC)",
+    "Software Supply Chain & CI/CD Security",
+    "Mobile App Security (Android / iOS)",
+    "TLS, PKI & Certificate Transparency",
+    "Detection Engineering (Sigma, YARA, Suricata, Snort)",
+    "Active Directory, Kerberos & ADCS",
+    "DNS, Routing & BGP Security",
+    "Reverse Engineering, Disassemblers & Packers",
+    "OAuth 2.0, OIDC, SAML & Identity Attacks",
+    "Malware Families, Loaders & Ransomware",
+    "HTTP Request Smuggling, Cache Poisoning & Proxies",
+    "Password Hashing, Cracking & Credential Formats",
+    "Windows Event IDs, Sysmon & EDR Telemetry",
+    "ICS/SCADA, IoT & Embedded Protocols",
+    "Named Vulnerabilities & Landmark CVEs",
 ]
 
-_PRACTICE_DOMAINS = [
-    "TCP/UDP Ports & Network Protocols",
-    "Reverse Engineering & Binary Analysis",
-    "SIEM, Detection Engineering & Forensics",
-    "Cloud Security & Kubernetes",
-    "Authentication, SSO & Identity Security",
-    "Wireshark Filters & Packet Fields",
-    "Post-Exploitation & Red Team Tooling",
-]
+
+def _pick_domains(date_str: str, mode: str) -> list[str]:
+    seed_int = int(hashlib.sha256(date_str.encode("utf-8")).hexdigest()[:12], 16)
+    rng = random.Random(seed_int)
+    pool = list(_TOPIC_POOL)
+    rng.shuffle(pool)
+    if mode == "daily":
+        return pool[:PROMPTS_PER_ROUND]
+    return pool[PROMPTS_PER_ROUND : PROMPTS_PER_ROUND * 2]
 
 
 def _gemini_model() -> str:
@@ -71,7 +88,7 @@ def _recent_prompt_texts(date_str: str, mode: str) -> list[str]:
 
 
 def _build_generation_prompt(date_str: str, mode: str, avoid_texts: list[str] | None = None) -> str:
-    domains = _DAILY_DOMAINS if mode == "daily" else _PRACTICE_DOMAINS
+    domains = _pick_domains(date_str, mode)
     domain_lines = "\n".join(f"{i + 1}. {d}" for i, d in enumerate(domains))
     avoid_block = ""
     if avoid_texts:
@@ -80,11 +97,11 @@ def _build_generation_prompt(date_str: str, mode: str, avoid_texts: list[str] | 
 
     return f"""You are generating the {date_str} ({mode.upper()}) puzzle set for SHELLION, a cybersecurity rarity-trivia game.
 
-Generate exactly {PROMPTS_PER_ROUND} fresh open-ended cybersecurity prompts, one for each domain below:
+Generate exactly {PROMPTS_PER_ROUND} fresh, distinct, open-ended cybersecurity prompts — strictly one for each specific topic below:
 {domain_lines}
 {avoid_block}
 CRITICAL DESIGN RULES:
-1. Each prompt MUST be clearly scoped so its valid answer set is rich yet finite (e.g. "Name a binary on GTFOBins", "Name a Wireshark display filter or TCP flag", "Name a well-known C2 framework", "Name an ADCS or Kerberos attack"). Avoid vague prompts like "Name any security thing".
+1. Each prompt MUST tightly match its assigned topic above and have a rich yet finite set of real-world answers (avoid generic repeated tropes unless they are specifically the topic assigned).
 2. For EACH of the {PROMPTS_PER_ROUND} prompts, output 26 to 34 distinct valid answers distributed across all 6 rarity tiers:
    - "surface" (4-6 answers): Obvious textbook first pick everyone types.
    - "honeypot" (4-5 answers): Famous "obscure" picks everyone actually reaches for.
@@ -238,7 +255,7 @@ def _post_gemini(model: str, api_key: str, prompt_text: str, use_cfg: str = "jso
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
+        with urllib.request.urlopen(req, timeout=25) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
         text = raw["candidates"][0]["content"]["parts"][0]["text"]
         parsed = _extract_json_obj(text)
@@ -262,13 +279,12 @@ def _call_gemini(prompt_text: str) -> tuple[dict | None, str, str]:
         return None, "", "GEMINI_API_KEY is not set"
 
     primary = _gemini_model()
-    candidates = [primary] + [m for m in ("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.0-flash", "gemini-2.5-flash-lite") if m != primary]
     tried = set()
     first_non404_err = ""
     last_err = ""
 
     def try_model(m: str) -> tuple[dict | None, int, str]:
-        for cfg in ("json", "plain", "bare"):
+        for cfg in ("json", "bare"):
             data, code, err = _post_gemini(m, api_key, prompt_text, use_cfg=cfg)
             if data is not None:
                 return data, 200, ""
@@ -276,19 +292,8 @@ def _call_gemini(prompt_text: str) -> tuple[dict | None, str, str]:
                 return None, code, err
         return None, 400, err
 
-    for m in candidates:
-        tried.add(m)
-        data, code, err = try_model(m)
-        if data is not None:
-            return data, m, ""
-        last_err = err
-        if code != 404 and not first_non404_err:
-            first_non404_err = err
-        if code in (401, 403, 429):
-            return None, "", first_non404_err or last_err
-
-    # Dynamic discovery via /v1beta/models if hardcoded names failed
-    for m in _discover_flash_models(api_key):
+    # Try primary first; if 404/400, immediately use live /v1beta/models discovery
+    for m in [primary] + _discover_flash_models(api_key):
         if m in tried:
             continue
         tried.add(m)
@@ -298,7 +303,7 @@ def _call_gemini(prompt_text: str) -> tuple[dict | None, str, str]:
         last_err = err
         if code != 404 and not first_non404_err:
             first_non404_err = err
-        if code in (401, 403, 429):
+        if code in (401, 403, 429) or len(tried) >= 4:
             break
 
     return None, "", first_non404_err or last_err

@@ -180,7 +180,7 @@
     }
   }
 
-  function saveDailyCompletion(dateStr, score, savedResults, savedDebrief, savedReceipts) {
+  function saveDailyCompletion(dateStr, score, savedResults, savedDebrief, savedReceipts, savedSource) {
     const stats = loadStats();
     const prevDate = stats.lastDailyDate;
     let streak = stats.streak || 0;
@@ -196,6 +196,7 @@
       lastDailyDate: dateStr,
       savedDaily: {
         date: dateStr,
+        source: savedSource || 'curated',
         score,
         results: savedResults,
         debrief: savedDebrief,
@@ -242,7 +243,8 @@
 
     if (mode === 'daily') {
       const stats = loadStats();
-      if (stats.savedDaily && stats.savedDaily.date === puzzle.date) {
+      const sameSource = !stats.savedDaily?.source || stats.savedDaily.source === puzzle.source || puzzle.source !== 'ai';
+      if (stats.savedDaily && stats.savedDaily.date === puzzle.date && sameSource) {
         results = stats.savedDaily.results;
         receipts = stats.savedDaily.receipts || [];
         totalScore = stats.savedDaily.score;
@@ -434,7 +436,7 @@
     }
 
     if (mode === 'daily') {
-      saveDailyCompletion(puzzle.date, totalScore, results, debrief, receipts);
+      saveDailyCompletion(puzzle.date, totalScore, results, debrief, receipts, puzzle.source);
     }
     renderDebrief(debrief);
   }
