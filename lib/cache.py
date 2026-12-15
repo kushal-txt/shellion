@@ -16,6 +16,15 @@ def _upstash_creds() -> tuple[str, str] | None:
     token = os.environ.get("UPSTASH_REDIS_REST_TOKEN") or os.environ.get("KV_REST_API_TOKEN")
     if url and token:
         return url.rstrip("/"), token
+    # Also support custom Vercel Marketplace storage prefixes (e.g. SHELLION_KV_REST_API_URL)
+    for k, v in os.environ.items():
+        if not v:
+            continue
+        if k.endswith("_KV_REST_API_URL") or k.endswith("_UPSTASH_REDIS_REST_URL"):
+            tok_key = k[:-4] + "_TOKEN"
+            tok = os.environ.get(tok_key)
+            if tok:
+                return v.rstrip("/"), tok
     return None
 
 

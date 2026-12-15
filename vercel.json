@@ -1,7 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/ADMIN", "destination": "/api/admin" }
+    { "source": "/ADMIN", "destination": "/api/index?__r=/ADMIN" },
+    { "source": "/api/((?!index).*)", "destination": "/api/index?__r=/api/$1" }
   ],
   "headers": [
     {

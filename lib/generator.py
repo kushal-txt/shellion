@@ -85,13 +85,13 @@ Generate exactly {PROMPTS_PER_ROUND} fresh open-ended cybersecurity prompts, one
 {avoid_block}
 CRITICAL DESIGN RULES:
 1. Each prompt MUST be clearly scoped so its valid answer set is rich yet finite (e.g. "Name a binary on GTFOBins", "Name a Wireshark display filter or TCP flag", "Name a well-known C2 framework", "Name an ADCS or Kerberos attack"). Avoid vague prompts like "Name any security thing".
-2. For EACH of the {PROMPTS_PER_ROUND} prompts, output 32 to 42 distinct valid answers distributed across all 6 rarity tiers:
-   - "surface" (5-7 answers): Obvious textbook first pick everyone types.
-   - "honeypot" (5-6 answers): Famous "obscure" picks everyone actually reaches for.
-   - "operator" (8-10 answers): Solid practitioner tools/techniques.
-   - "deepcut" (7-10 answers): Uncommon techniques, flags, protocols, or tools.
-   - "kernel" (4-6 answers): Rare internals-level answers.
-   - "shellion" (3-4 answers): True hidden gems at the bottom.
+2. For EACH of the {PROMPTS_PER_ROUND} prompts, output 26 to 34 distinct valid answers distributed across all 6 rarity tiers:
+   - "surface" (4-6 answers): Obvious textbook first pick everyone types.
+   - "honeypot" (4-5 answers): Famous "obscure" picks everyone actually reaches for.
+   - "operator" (6-8 answers): Solid practitioner tools/techniques.
+   - "deepcut" (6-7 answers): Uncommon techniques, flags, protocols, or tools.
+   - "kernel" (4-5 answers): Rare internals-level answers.
+   - "shellion" (2-3 answers): True hidden gems at the bottom.
 3. Include common abbreviations, alternate spellings, CVE IDs, or CLI names in "aliases" so legitimate player answers are never missed.
 4. Keep "quip" very short (max 8 words, technical, witty, zero emojis).
 5. Ensure EVERY answer is factually accurate in real-world cybersecurity.
