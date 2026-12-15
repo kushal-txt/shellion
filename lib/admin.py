@@ -10,9 +10,9 @@ import time
 from http.cookies import SimpleCookie
 
 from lib.analytics import get_analytics_summary
-from lib.cache import cache_get, cache_set, get_daily_ai_calls
+from lib.cache import cache_get, cache_set, get_daily_ai_calls, _upstash_creds
 from lib.config import MAX_AI_CALLS_PER_DAY, mask_secret, today_utc_str
-from lib.generator import get_gemini_api_key, get_puzzle_set, set_gemini_api_key
+from lib.generator import get_gemini_api_key, get_last_ai_error, get_puzzle_set, set_gemini_api_key
 from lib.tokens import sign_payload, verify_payload
 
 COOKIE_NAME = "shellion_admin"
@@ -229,6 +229,8 @@ def _build_dashboard_payload() -> dict:
 
     return {
         "date": date_str,
+        "redisConnected": bool(_upstash_creds()),
+        "lastAiError": get_last_ai_error(date_str),
         "aiCallsUsedToday": get_daily_ai_calls(date_str),
         "aiCallsCapPerDay": MAX_AI_CALLS_PER_DAY,
         "apiKeyMasked": mask_secret(key) or "Not configured (using curated bank)",
@@ -395,14 +397,19 @@ def _dashboard_html(session_token: str) -> str:
 
     function renderStats() {{
       const t = DATA.analytics.today;
+      const storeTxt = DATA.redisConnected ? 'REDIS: OK' : 'REDIS: NOT LINKED';
+      const errTxt = DATA.lastAiError ? ` · LAST AI ERR: ${{DATA.lastAiError}}` : '';
       document.getElementById('metaLine').textContent =
-        `DATE ${{DATA.date}} · DAILY SOURCE: ${{DATA.dailySource}} · PRACTICE SOURCE: ${{DATA.practiceSource}}`;
+        `DATE ${{DATA.date}} · DAILY: ${{DATA.dailySource}} · PRACTICE: ${{DATA.practiceSource}} · ${{storeTxt}}${{errTxt}}`;
       document.getElementById('stVisits').textContent = t.visits;
       document.getElementById('stUnique').textContent = t.uniqueVisitors;
       document.getElementById('stComp').textContent = t.completions;
       document.getElementById('stScores').textContent = `${{t.avgScore}} / ${{t.bestScore}}`;
       document.getElementById('stAi').textContent = `${{DATA.aiCallsUsedToday}} / ${{DATA.aiCallsCapPerDay}}`;
       document.getElementById('keyMasked').textContent = DATA.apiKeyMasked;
+      if (DATA.lastAiError && !document.getElementById('adminMsg').textContent) {{
+        document.getElementById('adminMsg').textContent = 'Last AI error: ' + DATA.lastAiError;
+      }}
     }}
 
     function drawChart() {{
@@ -550,7 +557,8 @@ def _dashboard_html(session_token: str) -> str:
         renderStats();
         drawChart();
         renderQuestions();
-        msg.textContent = `Regenerated! Daily: ${{DATA.dailySource}} · Practice: ${{DATA.practiceSource}}`;
+        const errPart = DATA.lastAiError ? ` | Error: ${{DATA.lastAiError}}` : '';
+        msg.textContent = `Regenerated! Daily: ${{DATA.dailySource}} · Practice: ${{DATA.practiceSource}}${{errPart}}`;
       }} else {{
         msg.textContent = out.error || 'Regeneration failed';
       }}
