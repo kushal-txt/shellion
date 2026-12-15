@@ -45,7 +45,7 @@ def _gemini_model() -> str:
 
 
 def _redact_secrets(msg: str) -> str:
-    return re.sub(r"key=[^&\s]+", "key=REDACTED", str(msg or ""))[:220]
+    return re.sub(r"key=[^&\s]+", "key=REDACTED", str(msg or ""))[:420]
 
 
 def _yesterday_str(date_str: str) -> str:
@@ -85,13 +85,13 @@ Generate exactly {PROMPTS_PER_ROUND} fresh open-ended cybersecurity prompts, one
 {avoid_block}
 CRITICAL DESIGN RULES:
 1. Each prompt MUST be clearly scoped so its valid answer set is rich yet finite (e.g. "Name a binary on GTFOBins", "Name a Wireshark display filter or TCP flag", "Name a well-known C2 framework", "Name an ADCS or Kerberos attack"). Avoid vague prompts like "Name any security thing".
-2. For EACH of the {PROMPTS_PER_ROUND} prompts, output 40 to 55 distinct valid answers distributed across all 6 rarity tiers:
-   - "surface" (6-9 answers): Obvious textbook first pick everyone types.
-   - "honeypot" (6-8 answers): Famous "obscure" picks everyone actually reaches for.
-   - "operator" (10-13 answers): Solid practitioner tools/techniques.
-   - "deepcut" (10-13 answers): Uncommon techniques, flags, protocols, or tools.
-   - "kernel" (6-9 answers): Rare internals-level answers.
-   - "shellion" (3-5 answers): True hidden gems at the bottom.
+2. For EACH of the {PROMPTS_PER_ROUND} prompts, output 32 to 42 distinct valid answers distributed across all 6 rarity tiers:
+   - "surface" (5-7 answers): Obvious textbook first pick everyone types.
+   - "honeypot" (5-6 answers): Famous "obscure" picks everyone actually reaches for.
+   - "operator" (8-10 answers): Solid practitioner tools/techniques.
+   - "deepcut" (7-10 answers): Uncommon techniques, flags, protocols, or tools.
+   - "kernel" (4-6 answers): Rare internals-level answers.
+   - "shellion" (3-4 answers): True hidden gems at the bottom.
 3. Include common abbreviations, alternate spellings, CVE IDs, or CLI names in "aliases" so legitimate player answers are never missed.
 4. Keep "quip" very short (max 8 words, technical, witty, zero emojis).
 5. Ensure EVERY answer is factually accurate in real-world cybersecurity.
@@ -164,15 +164,14 @@ def set_gemini_api_key(new_key: str) -> dict:
     }
 
 
-def _post_gemini(model: str, api_key: str, prompt_text: str, use_thinking_zero: bool) -> tuple[dict | None, str]:
+def _post_gemini(model: str, api_key: str, prompt_text: str, max_output_tokens: int = 16384, use_json_mime: bool = True) -> tuple[dict | None, int, str]:
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     gen_cfg: dict = {
         "temperature": 0.75,
-        "responseMimeType": "application/json",
-        "maxOutputTokens": 32768,
+        "maxOutputTokens": max_output_tokens,
     }
-    if use_thinking_zero:
-        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+    if use_json_mime:
+        gen_cfg["responseMimeType"] = "application/json"
 
     payload = {
         "contents": [{"parts": [{"text": prompt_text}]}],
@@ -187,17 +186,19 @@ def _post_gemini(model: str, api_key: str, prompt_text: str, use_thinking_zero: 
     try:
         with urllib.request.urlopen(req, timeout=45) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
-        text = raw["candidates"][0]["content"]["parts"][0]["text"]
-        return json.loads(text), ""
+        text = raw["candidates"][0]["content"]["parts"][0]["text"].strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I | re.S).strip()
+        return json.loads(text), 200, ""
     except urllib.error.HTTPError as he:
         body_snippet = ""
         try:
-            body_snippet = he.read().decode("utf-8", errors="ignore")[:180]
+            body_snippet = he.read().decode("utf-8", errors="ignore")[:380]
         except Exception:
             pass
-        return None, _redact_secrets(f"HTTP {he.code}: {body_snippet or he.reason}")
+        return None, he.code, _redact_secrets(f"HTTP {he.code}: {body_snippet or he.reason}")
     except Exception as exc:
-        return None, _redact_secrets(f"{type(exc).__name__}: {exc}")
+        return None, 0, _redact_secrets(f"{type(exc).__name__}: {exc}")
 
 
 def _call_gemini(prompt_text: str) -> tuple[dict | None, str]:
@@ -205,12 +206,29 @@ def _call_gemini(prompt_text: str) -> tuple[dict | None, str]:
     if not api_key:
         return None, "GEMINI_API_KEY is not set"
 
-    model = _gemini_model()
-    data, err = _post_gemini(model, api_key, prompt_text, use_thinking_zero=True)
-    # Fallback if an older/custom model rejects thinkingConfig
-    if data is None and "thinking" in err.lower():
-        data, err = _post_gemini(model, api_key, prompt_text, use_thinking_zero=False)
-    return data, err
+    primary = _gemini_model()
+    candidates = [primary] + [m for m in ("gemini-2.5-flash-lite", "gemini-2.0-flash") if m != primary]
+    last_err = ""
+    for m in candidates:
+        data, code, err = _post_gemini(m, api_key, prompt_text, max_output_tokens=16384, use_json_mime=True)
+        if data is not None:
+            return data, ""
+        last_err = err
+        # If HTTP 400 (e.g. token limit or mime config), retry cleanly with conservative 8192 cap
+        if code == 400:
+            data, code, err = _post_gemini(m, api_key, prompt_text, max_output_tokens=8192, use_json_mime=True)
+            if data is not None:
+                return data, ""
+            last_err = err
+            if code == 400:
+                data, code, err = _post_gemini(m, api_key, prompt_text, max_output_tokens=8192, use_json_mime=False)
+                if data is not None:
+                    return data, ""
+                last_err = err
+        # Only fall back to next model if model not found (404); stop on auth/quota errors (401/403/429)
+        if code in (401, 403, 429):
+            break
+    return None, last_err
 
 
 def _sanitize_prompts(raw_obj: dict | None, mode: str) -> list[dict] | None:
