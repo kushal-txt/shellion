@@ -102,15 +102,15 @@ Generate exactly {PROMPTS_PER_ROUND} fresh, distinct, open-ended cybersecurity p
 {avoid_block}
 CRITICAL DESIGN RULES:
 1. Each prompt MUST tightly match its assigned topic above and have a rich yet finite set of real-world answers (avoid generic repeated tropes unless they are specifically the topic assigned).
-2. For EACH of the {PROMPTS_PER_ROUND} prompts, output 26 to 34 distinct valid answers distributed across all 6 rarity tiers:
-   - "surface" (4-6 answers): Obvious textbook first pick everyone types.
-   - "honeypot" (4-5 answers): Famous "obscure" picks everyone actually reaches for.
-   - "operator" (6-8 answers): Solid practitioner tools/techniques.
-   - "deepcut" (6-7 answers): Uncommon techniques, flags, protocols, or tools.
-   - "kernel" (4-5 answers): Rare internals-level answers.
+2. For EACH of the {PROMPTS_PER_ROUND} prompts, output 20 to 26 distinct valid answers distributed across all 6 rarity tiers:
+   - "surface" (3-4 answers): Obvious textbook first pick everyone types.
+   - "honeypot" (3-4 answers): Famous "obscure" picks everyone actually reaches for.
+   - "operator" (5-6 answers): Solid practitioner tools/techniques.
+   - "deepcut" (4-5 answers): Uncommon techniques, flags, protocols, or tools.
+   - "kernel" (3-4 answers): Rare internals-level answers.
    - "shellion" (2-3 answers): True hidden gems at the bottom.
-3. Include common abbreviations, alternate spellings, CVE IDs, or CLI names in "aliases" so legitimate player answers are never missed.
-4. Keep "quip" very short (max 8 words, technical, witty, zero emojis).
+3. Include short common abbreviations/CVE IDs in "aliases" (1-3 per item).
+4. Keep "quip" very short (max 5 words, technical, zero emojis).
 5. Ensure EVERY answer is factually accurate in real-world cybersecurity.
 
 Return STRICT JSON matching this shape (no markdown fences):
@@ -255,7 +255,7 @@ def _post_gemini(model: str, api_key: str, prompt_text: str, use_cfg: str = "jso
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
+        with urllib.request.urlopen(req, timeout=42) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
         text = raw["candidates"][0]["content"]["parts"][0]["text"]
         parsed = _extract_json_obj(text)
@@ -292,8 +292,13 @@ def _call_gemini(prompt_text: str) -> tuple[dict | None, str, str]:
                 return None, code, err
         return None, 400, err
 
-    # Try primary first; if 404/400, immediately use live /v1beta/models discovery
-    for m in [primary] + _discover_flash_models(api_key):
+    # Try primary first; only call /v1beta/models discovery if primary fails
+    candidates = [primary]
+    idx = 0
+    discovered_added = False
+    while idx < len(candidates) and len(tried) < 2:
+        m = candidates[idx]
+        idx += 1
         if m in tried:
             continue
         tried.add(m)
@@ -303,8 +308,13 @@ def _call_gemini(prompt_text: str) -> tuple[dict | None, str, str]:
         last_err = err
         if code != 404 and not first_non404_err:
             first_non404_err = err
-        if code in (401, 403, 429) or len(tried) >= 4:
+        if code in (401, 403, 429):
             break
+        if not discovered_added:
+            discovered_added = True
+            for dm in _discover_flash_models(api_key):
+                if dm not in tried and dm not in candidates:
+                    candidates.append(dm)
 
     return None, "", first_non404_err or last_err
 
@@ -324,7 +334,7 @@ def _sanitize_prompts(raw_obj: dict | None, mode: str) -> list[dict] | None:
         text = str(p.get("text", "")).strip()
         domain = str(p.get("domain", "Cybersecurity")).strip()
         raw_answers = p.get("answers")
-        if not text or not isinstance(raw_answers, list) or len(raw_answers) < 15:
+        if not text or not isinstance(raw_answers, list) or len(raw_answers) < 12:
             return None
 
         answers: list[dict] = []
@@ -349,7 +359,7 @@ def _sanitize_prompts(raw_obj: dict | None, mode: str) -> list[dict] | None:
                 "quip": quip,
             })
 
-        if len(answers) < 15:
+        if len(answers) < 12:
             return None
         cleaned.append({
             "id": f"{prefix}{idx + 1}",
@@ -384,7 +394,7 @@ def _record_ai_error(date_str: str, err: str) -> None:
 
 
 def _increment_attempts(date_str: str) -> int:
-    key = f"shellion:ai_attempts:{date_str}:v2"
+    key = f"shellion:ai_attempts:{date_str}:v3"
     raw = cache_get(key)
     cur = int(raw) if (raw and str(raw).isdigit()) else 0
     nxt = cur + 1
@@ -393,7 +403,7 @@ def _increment_attempts(date_str: str) -> int:
 
 
 def _get_attempts(date_str: str) -> int:
-    raw = cache_get(f"shellion:ai_attempts:{date_str}:v2")
+    raw = cache_get(f"shellion:ai_attempts:{date_str}:v3")
     return int(raw) if (raw and str(raw).isdigit()) else 0
 
 
@@ -406,7 +416,7 @@ def get_puzzle_set(date_str: str | None = None, mode: str = "daily", force_refre
     date_str = date_str or today_utc_str()
     mode = "practice" if mode == "practice" else "daily"
     cache_key = f"shellion:puzzle:{date_str}:{mode}:v1"
-    cooldown_key = f"shellion:ai_cooldown:{date_str}:{mode}:v2"
+    cooldown_key = f"shellion:ai_cooldown:{date_str}:{mode}:v3"
 
     if not force_refresh:
         cached = cache_get(cache_key)
