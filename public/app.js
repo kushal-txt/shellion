@@ -501,48 +501,23 @@
     debriefList.innerHTML = '';
     results.forEach((r, idx) => {
       const tMeta = TIER_MAP[r.tier] || TIER_MAP.blocked;
-      const pDebrief = debrief?.prompts?.[r.promptId];
 
       const card = document.createElement('div');
       card.className = 'debrief-item';
       card.innerHTML = `
-        <div class="debrief-item-top">
+        <div class="debrief-item-top" style="cursor:default">
           <div class="debrief-item-left">
             ${window.ShellionSprites.tierSvg(r.tier, 28)}
             <div style="min-width:0">
               <div class="debrief-q">${idx + 1}. ${escapeHtml(r.promptText)}</div>
               <div class="debrief-a">
                 <span class="${tMeta.cls}">${tMeta.name}</span> · ${escapeHtml(r.displayAnswer)}
-                ${pDebrief ? ` · <span style="opacity:0.75">[view ${Number(pDebrief.totalAccepted) || 0} accepted]</span>` : ''}
               </div>
             </div>
           </div>
           <div class="debrief-pts ${tMeta.cls}">+${r.score} ${UNIT}</div>
         </div>
       `;
-
-      if (pDebrief && pDebrief.tiers) {
-        const drawer = document.createElement('div');
-        drawer.className = 'debrief-drawer hidden';
-        const order = ['shellion', 'kernel', 'deepcut', 'operator', 'honeypot', 'surface'];
-        drawer.innerHTML = order
-          .filter((tk) => (pDebrief.tiers[tk] || []).length > 0)
-          .map((tk) => {
-            const tm = TIER_MAP[tk];
-            const vals = pDebrief.tiers[tk].slice(0, 12).map(escapeHtml).join(', ');
-            return `
-              <div class="tier-row-list">
-                <span class="tier-row-tag ${tm.cls}">${tm.name} (${tm.pts})</span>
-                <span class="tier-row-vals">${vals}</span>
-              </div>
-            `;
-          })
-          .join('');
-        card.appendChild(drawer);
-        card.querySelector('.debrief-item-top').addEventListener('click', () => {
-          drawer.classList.toggle('hidden');
-        });
-      }
 
       debriefList.appendChild(card);
     });

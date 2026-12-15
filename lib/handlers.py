@@ -142,28 +142,6 @@ def handle_debrief(body: dict, client_ip: str = "") -> tuple[int, dict]:
     if not ok:
         return 403, {"error": "Complete all 7 prompts to unlock the debrief."}
 
-    debrief_prompts = {}
-    for p in puzzle["prompts"]:
-        grouped: dict[str, list[str]] = {
-            "shellion": [],
-            "kernel": [],
-            "deepcut": [],
-            "operator": [],
-            "honeypot": [],
-            "surface": [],
-        }
-        for a in p["answers"]:
-            t = a["tier"]
-            if t in grouped:
-                grouped[t].append(a["canonical"])
-        debrief_prompts[p["id"]] = {
-            "id": p["id"],
-            "domain": p["domain"],
-            "text": p["text"],
-            "totalAccepted": len(p["answers"]),
-            "tiers": grouped,
-        }
-
     record_completion(verified_score)
     verdict = get_verdict(verified_score)
     return 200, {
@@ -171,7 +149,6 @@ def handle_debrief(body: dict, client_ip: str = "") -> tuple[int, dict]:
         "mode": mode,
         "totalScore": verified_score,
         "verdict": verdict,
-        "prompts": debrief_prompts,
     }
 
 

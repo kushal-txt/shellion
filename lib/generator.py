@@ -41,7 +41,7 @@ _PRACTICE_DOMAINS = [
 
 
 def _gemini_model() -> str:
-    return (os.environ.get("GEMINI_MODEL") or "").strip() or "gemini-3.5-flash-lite"
+    return (os.environ.get("GEMINI_MODEL") or "").strip() or "gemini-3.8-flash"
 
 
 def _redact_secrets(msg: str) -> str:
@@ -164,19 +164,73 @@ def set_gemini_api_key(new_key: str) -> dict:
     }
 
 
-def _post_gemini(model: str, api_key: str, prompt_text: str, max_output_tokens: int = 16384, use_json_mime: bool = True) -> tuple[dict | None, int, str]:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    gen_cfg: dict = {
-        "temperature": 0.75,
-        "maxOutputTokens": max_output_tokens,
-    }
-    if use_json_mime:
-        gen_cfg["responseMimeType"] = "application/json"
+def _extract_json_obj(text: str) -> dict | None:
+    s = (text or "").strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```(?:json)?\s*|\s*```$", "", s, flags=re.I | re.S).strip()
+    try:
+        return json.loads(s)
+    except Exception:
+        start = s.find("{")
+        end = s.rfind("}")
+        if start != -1 and end > start:
+            try:
+                return json.loads(s[start : end + 1])
+            except Exception:
+                return None
+        return None
 
-    payload = {
-        "contents": [{"parts": [{"text": prompt_text}]}],
-        "generationConfig": gen_cfg,
-    }
+
+def _discover_flash_models(api_key: str) -> list[str]:
+    cached = cache_get("shellion:discovered_models")
+    if cached:
+        try:
+            lst = json.loads(cached)
+            if isinstance(lst, list) and lst:
+                return lst
+        except Exception:
+            pass
+    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        models = []
+        for m in data.get("models", []):
+            methods = m.get("supportedGenerationMethods") or []
+            name = str(m.get("name", "")).replace("models/", "")
+            if "generateContent" in methods and "flash" in name.lower() and "tts" not in name.lower() and "image" not in name.lower():
+                models.append(name)
+        # Prefer newer non-preview/flash models first
+        models.sort(key=lambda n: (0 if "preview" not in n else 1, n), reverse=False)
+        # Sort version numbers descending
+        def ver_key(n: str) -> tuple:
+            nums = [int(x) for x in re.findall(r"\d+", n)]
+            is_lite = 1 if "lite" in n else 0
+            is_prev = 1 if ("preview" in n or "exp" in n) else 0
+            return (tuple(nums), -is_lite, -is_prev)
+        models.sort(key=ver_key, reverse=True)
+        if models:
+            cache_set("shellion:discovered_models", json.dumps(models[:8]), ttl_seconds=3600)
+        return models[:8]
+    except Exception:
+        return []
+
+
+def _post_gemini(model: str, api_key: str, prompt_text: str, use_cfg: str = "json") -> tuple[dict | None, int, str]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    payload: dict = {"contents": [{"parts": [{"text": prompt_text}]}]}
+    if use_cfg == "json":
+        payload["generationConfig"] = {
+            "temperature": 0.75,
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 16384,
+        }
+    elif use_cfg == "plain":
+        payload["generationConfig"] = {
+            "temperature": 0.75,
+            "maxOutputTokens": 8192,
+        }
+
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -186,10 +240,11 @@ def _post_gemini(model: str, api_key: str, prompt_text: str, max_output_tokens: 
     try:
         with urllib.request.urlopen(req, timeout=45) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
-        text = raw["candidates"][0]["content"]["parts"][0]["text"].strip()
-        if text.startswith("```"):
-            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I | re.S).strip()
-        return json.loads(text), 200, ""
+        text = raw["candidates"][0]["content"]["parts"][0]["text"]
+        parsed = _extract_json_obj(text)
+        if parsed is None:
+            return None, 200, "Gemini returned non-JSON text"
+        return parsed, 200, ""
     except urllib.error.HTTPError as he:
         body_snippet = ""
         try:
@@ -201,34 +256,52 @@ def _post_gemini(model: str, api_key: str, prompt_text: str, max_output_tokens: 
         return None, 0, _redact_secrets(f"{type(exc).__name__}: {exc}")
 
 
-def _call_gemini(prompt_text: str) -> tuple[dict | None, str]:
+def _call_gemini(prompt_text: str) -> tuple[dict | None, str, str]:
     api_key = get_gemini_api_key()
     if not api_key:
-        return None, "GEMINI_API_KEY is not set"
+        return None, "", "GEMINI_API_KEY is not set"
 
     primary = _gemini_model()
-    candidates = [primary] + [m for m in ("gemini-2.5-flash-lite", "gemini-2.0-flash") if m != primary]
+    candidates = [primary] + [m for m in ("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.0-flash", "gemini-2.5-flash-lite") if m != primary]
+    tried = set()
+    first_non404_err = ""
     last_err = ""
-    for m in candidates:
-        data, code, err = _post_gemini(m, api_key, prompt_text, max_output_tokens=16384, use_json_mime=True)
-        if data is not None:
-            return data, ""
-        last_err = err
-        # If HTTP 400 (e.g. token limit or mime config), retry cleanly with conservative 8192 cap
-        if code == 400:
-            data, code, err = _post_gemini(m, api_key, prompt_text, max_output_tokens=8192, use_json_mime=True)
+
+    def try_model(m: str) -> tuple[dict | None, int, str]:
+        for cfg in ("json", "plain", "bare"):
+            data, code, err = _post_gemini(m, api_key, prompt_text, use_cfg=cfg)
             if data is not None:
-                return data, ""
-            last_err = err
-            if code == 400:
-                data, code, err = _post_gemini(m, api_key, prompt_text, max_output_tokens=8192, use_json_mime=False)
-                if data is not None:
-                    return data, ""
-                last_err = err
-        # Only fall back to next model if model not found (404); stop on auth/quota errors (401/403/429)
+                return data, 200, ""
+            if code != 400:
+                return None, code, err
+        return None, 400, err
+
+    for m in candidates:
+        tried.add(m)
+        data, code, err = try_model(m)
+        if data is not None:
+            return data, m, ""
+        last_err = err
+        if code != 404 and not first_non404_err:
+            first_non404_err = err
+        if code in (401, 403, 429):
+            return None, "", first_non404_err or last_err
+
+    # Dynamic discovery via /v1beta/models if hardcoded names failed
+    for m in _discover_flash_models(api_key):
+        if m in tried:
+            continue
+        tried.add(m)
+        data, code, err = try_model(m)
+        if data is not None:
+            return data, m, ""
+        last_err = err
+        if code != 404 and not first_non404_err:
+            first_non404_err = err
         if code in (401, 403, 429):
             break
-    return None, last_err
+
+    return None, "", first_non404_err or last_err
 
 
 def _sanitize_prompts(raw_obj: dict | None, mode: str) -> list[dict] | None:
@@ -306,7 +379,7 @@ def _record_ai_error(date_str: str, err: str) -> None:
 
 
 def _increment_attempts(date_str: str) -> int:
-    key = f"shellion:ai_attempts:{date_str}"
+    key = f"shellion:ai_attempts:{date_str}:v2"
     raw = cache_get(key)
     cur = int(raw) if (raw and str(raw).isdigit()) else 0
     nxt = cur + 1
@@ -315,7 +388,7 @@ def _increment_attempts(date_str: str) -> int:
 
 
 def _get_attempts(date_str: str) -> int:
-    raw = cache_get(f"shellion:ai_attempts:{date_str}")
+    raw = cache_get(f"shellion:ai_attempts:{date_str}:v2")
     return int(raw) if (raw and str(raw).isdigit()) else 0
 
 
@@ -328,7 +401,7 @@ def get_puzzle_set(date_str: str | None = None, mode: str = "daily", force_refre
     date_str = date_str or today_utc_str()
     mode = "practice" if mode == "practice" else "daily"
     cache_key = f"shellion:puzzle:{date_str}:{mode}:v1"
-    cooldown_key = f"shellion:ai_cooldown:{date_str}:{mode}"
+    cooldown_key = f"shellion:ai_cooldown:{date_str}:{mode}:v2"
 
     if not force_refresh:
         cached = cache_get(cache_key)
@@ -351,16 +424,15 @@ def get_puzzle_set(date_str: str | None = None, mode: str = "daily", force_refre
     if api_key and not on_cooldown and (force_refresh or (under_success_cap and under_attempt_cap)):
         _increment_attempts(date_str)
         avoid = _recent_prompt_texts(date_str, mode)
-        raw, err = _call_gemini(_build_generation_prompt(date_str, mode, avoid_texts=avoid))
+        raw, used_model, err = _call_gemini(_build_generation_prompt(date_str, mode, avoid_texts=avoid))
         prompts = _sanitize_prompts(raw, mode)
         if prompts:
             increment_daily_ai_calls(date_str)
-            source = f"gemini:{_gemini_model()}"
+            source = f"gemini:{used_model or _gemini_model()}"
             cache_set(f"shellion:ai_err:{date_str}", "", ttl_seconds=1)
         else:
             err_msg = err or "Gemini returned invalid/insufficient JSON schema"
             _record_ai_error(date_str, err_msg)
-            # Short 60s cooldown on transient failure instead of poisoning the whole day
             cache_set(cooldown_key, "1", ttl_seconds=60)
 
     if prompts:
